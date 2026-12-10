@@ -17,6 +17,24 @@ reads droid correctly) is a bug: fix it, show the evidence. **Which models earn
 a shortcut** is the user's judgment, not yours: gather the evidence, recommend,
 change only what they pick.
 
+## 0. droid must be logged in — stop if it is not
+
+Before anything else, in about two seconds:
+
+```bash
+droid doctor --checks auth 2>&1 | grep -q '✓ Auth verification' && echo "logged in" || echo "NOT LOGGED IN"
+```
+
+On `NOT LOGGED IN`, **stop the pass here**: run no other step, and tell the user
+to log in (start `droid`, then `/login`) and ask again. This is a hard blocker,
+not a check to work around or come back to. Logged out, droid still answers
+`--help` and `--list-tools`, but with a shorter model list and no warning, so
+`--whats-new` and `--efforts` look healthy and are wrong (a pass once reported
+`gpt-6.2-sol` as "droid does not take it yet" for this reason), and every real
+run fails with "Authentication failed". Everything found that way has to be
+redone. If the line reads `NOT LOGGED IN` while `droid doctor --checks auth`
+shows the user is logged in, droid renamed the check: fix the grep here.
+
 ## 1. Get current
 
 ```bash
@@ -57,10 +75,13 @@ Each check is cheap and needs no model run unless it says so.
 same table the interactive `/model` picker shows, which fills in every model the
 help leaves out. Only the listings (`--efforts`, `--whats-new`) ask for the
 first, which takes ten seconds or more. A run reads `catalog local`, the help
-plus the registry, and only when it has something to check (an effort, or a
-model that is not a shortcut); an id those two do not list is then put to
-droid before the script says "no such model". A shortcut at droid's default
-effort reads nothing.
+plus the registry: before its files are written when it has something to check
+(an effort, or a model that is not a shortcut), and otherwise after, for the
+model's default effort. An id those two do not list is put to droid before the
+script says "no such model". A run with no effort named passes droid the
+model's default as `-r`: left unsaid, droid uses the level in the user's own
+settings (`sessionDefaultSettings.reasoningEffort`) for every model. The run
+still records no effort.
 
 ```bash
 d=skills/droid-review/droid-review.sh
@@ -108,7 +129,7 @@ ten seconds means the registry stopped matching and the run fell back to
 asking droid:
 
 ```bash
-time $d --model gpt-6.1-sol --effort nonsense
+time $d --model gpt-6.2-sol --effort nonsense
 ```
 
 **Reviewer tool set.** The script runs `--auto medium --remove-tools
