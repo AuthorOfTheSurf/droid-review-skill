@@ -17,6 +17,24 @@ reads droid correctly) is a bug: fix it, show the evidence. **Which models earn
 a shortcut** is the user's judgment, not yours: gather the evidence, recommend,
 change only what they pick.
 
+## 0. droid must be logged in — stop if it is not
+
+Before anything else, in about two seconds:
+
+```bash
+droid doctor --checks auth 2>&1 | grep -q '✓ Auth verification' && echo "logged in" || echo "NOT LOGGED IN"
+```
+
+On `NOT LOGGED IN`, **stop the pass here**: run no other step, and tell the user
+to log in (start `droid`, then `/login`) and ask again. This is a hard blocker,
+not a check to work around or come back to. Logged out, droid still answers
+`--help` and `--list-tools`, but with a shorter model list and no warning, so
+`--whats-new` and `--efforts` look healthy and are wrong (a pass once reported
+`gpt-6.2-sol` as "droid does not take it yet" for this reason), and every real
+run fails with "Authentication failed". Everything found that way has to be
+redone. If the line reads `NOT LOGGED IN` while `droid doctor --checks auth`
+shows the user is logged in, droid renamed the check: fix the grep here.
+
 ## 1. Get current
 
 ```bash
@@ -111,7 +129,7 @@ ten seconds means the registry stopped matching and the run fell back to
 asking droid:
 
 ```bash
-time $d --model gpt-6.1-sol --effort nonsense
+time $d --model gpt-6.2-sol --effort nonsense
 ```
 
 **Reviewer tool set.** The script runs `--auto medium --remove-tools

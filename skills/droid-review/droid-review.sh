@@ -117,8 +117,8 @@ shortcut() {
     fable)  echo "claude-fable-5.2" ;;
     opus)   echo "claude-opus-5-5" ;;
     sonnet) echo "claude-sonnet-5-5" ;;
-    astra)  echo "gpt-6-astra" ;;
-    sol)    echo "gpt-6.1-sol" ;;
+    astra)  echo "gpt-6.2-astra" ;;
+    sol)    echo "gpt-6.2-sol" ;;
     grok)   echo "grok-4.7" ;;
     qwen)   echo "qwen3.8-max" ;;
     kimi)   echo "kimi-k3.1-pro" ;;
