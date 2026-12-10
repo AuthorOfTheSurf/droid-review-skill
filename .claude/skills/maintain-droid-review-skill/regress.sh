@@ -125,7 +125,8 @@ check "neither started droid"              sh -c "! grep -q stream-json '$t/call
 # Ordinary words of an ask are not looked up as models.
 : > "$t/calls"
 run "$t/o2g" --base master "auth changes"
-check "plain ask: droid asked nothing more than a bare run" sh -c "[ '$RC' = 0 ] && ! grep -q -- --list-tools '$t/calls' && [ \"\$(grep -c -- --help '$t/calls')\" -le 1 ]"
+check "plain ask: droid asked nothing more than a bare run" sh -c "[ '$RC' = 0 ] && ! grep -q -- --list-tools '$t/calls' && [ \"\$(grep -c -- --help '$t/calls')\" -le 2 ]"
+check "plain ask: droid handed the model's own default effort" grep -q -- '--tag claude-triage -r high ' "$t/calls"
 
 # A model list with a name that is no model is a mistake, said loudly: every
 # wrong name, what it could have meant, and no run. Commas alone are not a list.

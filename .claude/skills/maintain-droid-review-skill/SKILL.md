@@ -57,10 +57,13 @@ Each check is cheap and needs no model run unless it says so.
 same table the interactive `/model` picker shows, which fills in every model the
 help leaves out. Only the listings (`--efforts`, `--whats-new`) ask for the
 first, which takes ten seconds or more. A run reads `catalog local`, the help
-plus the registry, and only when it has something to check (an effort, or a
-model that is not a shortcut); an id those two do not list is then put to
-droid before the script says "no such model". A shortcut at droid's default
-effort reads nothing.
+plus the registry: before its files are written when it has something to check
+(an effort, or a model that is not a shortcut), and otherwise after, for the
+model's default effort. An id those two do not list is put to droid before the
+script says "no such model". A run with no effort named passes droid the
+model's default as `-r`: left unsaid, droid uses the level in the user's own
+settings (`sessionDefaultSettings.reasoningEffort`) for every model. The run
+still records no effort.
 
 ```bash
 d=skills/droid-review/droid-review.sh

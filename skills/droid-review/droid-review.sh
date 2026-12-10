@@ -153,8 +153,8 @@ is_effort() {
 #
 # Asking droid which ids it accepts takes ten seconds or more (it goes to the
 # network), so only the listings (--efforts, --whats-new) do. `catalog local`
-# is what a run uses, and only when it has something to check: the ids in the
-# help plus the registry's, in about a second. That covers every id droid
+# is what a run uses, to check a model or an effort and to learn the model's
+# default effort: the ids in the help plus the registry's, in about a second. That covers every id droid
 # accepts; the registry also keeps ids droid has retired, and those droid
 # turns down itself.
 catalog() {
@@ -401,9 +401,11 @@ command -v droid >/dev/null || \
   die "droid CLI not installed: https://docs.factory.ai/droid-cli/quickstart"
 command -v python3 >/dev/null || die "python3 not found (used to parse droid's JSON)"
 
-# The catalog is read only when a run has something to check against it: a
-# word that may be a model id, or an effort. A shortcut at droid's default
-# effort never does, so its files (and its row in the band) are there at once.
+# The catalog is read before a run's files are written only when the run has
+# something to check against it: a word that may be a model id, or an effort.
+# A shortcut at droid's default effort has nothing to check, so its files (and
+# its row in the band) are there at once; it reads the catalog afterwards, for
+# the model's default effort to hand droid.
 # A fan-out child is handed what its parent read rather than reading it again.
 CATALOG="${_DROID_REVIEW_CATALOG:-}"
 CATALOG_READ="${CATALOG:+1}"
@@ -1237,7 +1239,18 @@ DROID_ARGS=(
   --settings "$JSON.settings"
   --tag claude-triage
 )
-[ -n "$EFFORT" ] && DROID_ARGS+=(-r "$EFFORT")
+if [ -n "$EFFORT" ]; then
+  DROID_ARGS+=(-r "$EFFORT")
+else
+  # No effort named: droid's per-model default, passed by name. Left unsaid,
+  # droid takes the level in the user's own settings (sessionDefaultSettings.
+  # reasoningEffort) for every model, whatever the model's default is. The run
+  # still records no effort: it is the default, not a pin. Read here, after the
+  # run's files are written, so the row in the band does not wait for it.
+  load_catalog 2>/dev/null
+  MODEL_DEFAULT="$(printf '%s\n' "$CATALOG" | awk -v m="$MODEL" '$1 == m { print $3; exit }')"
+  if is_effort "${MODEL_DEFAULT:-}"; then DROID_ARGS+=(-r "$MODEL_DEFAULT"); fi
+fi
 [ -n "$SESSION" ] && DROID_ARGS+=(-s "$SESSION")
 
 # Reads droid's event stream on stdin. Writes a line per event worth watching
