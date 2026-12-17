@@ -13,8 +13,8 @@
 #   droid-review.sh "luna max"            # shortcut at an effort you name (higher is opt-in)
 #   droid-review.sh --model glm-5.2 --effort max
 #   droid-review.sh --models              # list the shortcuts and exit
-#   droid-review.sh --efforts [model]     # every model's effort levels and default, or one's
-#   droid-review.sh --whats-new           # models droid marks new, on sale or deprecated
+#   droid-review.sh --efforts [model]     # every model's effort levels, default, price and the droid version it came with, or one's
+#   droid-review.sh --whats-new           # models droid marks new, on sale or deprecated, and the models each droid version added
 #   droid-review.sh --models gemini,luna,grok "<ask>"   # the same ask on each, in parallel
 #   droid-review.sh "gemini,luna the auth changes"      # same fan-out, as the first word
 #   droid-review.sh --checks docs/testing.md   # inline a file listing how to verify this repo
@@ -105,9 +105,9 @@ ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || true
 # Shortcuts: name → model. None pins an effort: each runs at droid's per-model
 # default (--efforts shows it), and a higher one is opt-in, named on the run
 # ("luna max"), because a max-effort review can take half an hour. The family
-# names (fable, opus, sonnet, astra, sol, grok, qwen, kimi, deepseek, argon, muse, nemotron, haiku, beam, mistral) point at the newest
-# model in the family as of droid 1.31.0 — move them when droid ships a newer one.
-SHORTCUTS="glm gemini luna auto fable opus sonnet astra sol grok qwen kimi deepseek argon muse nemotron haiku luna-fast beam carbon hydrogen gemini-flash mistral"
+# names (fable, opus, sonnet, astra, sol, grok, qwen, kimi, deepseek, argon, muse, nemotron, haiku, beam, mistral, ergo) point at the newest
+# model in the family as of droid 1.36.0 — move them when droid ships a newer one.
+SHORTCUTS="glm gemini luna auto fable opus sonnet astra sol grok qwen kimi deepseek argon muse nemotron haiku luna-fast beam carbon hydrogen gemini-flash mistral neon ergo"
 shortcut() {
   case "$1" in
     glm)    echo "glm-5.3-flash" ;;
@@ -117,7 +117,7 @@ shortcut() {
     fable)  echo "claude-fable-5.2" ;;
     opus)   echo "claude-opus-5-5" ;;
     sonnet) echo "claude-sonnet-5-5" ;;
-    astra)  echo "gpt-6.2-astra" ;;
+    astra)  echo "gpt-6.3-astra" ;;
     sol)    echo "gpt-6.2-sol" ;;
     grok)   echo "grok-4.7" ;;
     qwen)   echo "qwen3.8-max" ;;
@@ -133,6 +133,8 @@ shortcut() {
     hydrogen) echo "gemini-4-hydrogen" ;;
     gemini-flash) echo "gemini-3.8-flash" ;;
     mistral) echo "mistral-large-4" ;;
+    neon)   echo "gemini-4-neon" ;;
+    ergo)   echo "ergo-1.0" ;;
     *) return 1 ;;
   esac
 }
@@ -143,27 +145,24 @@ is_effort() {
 
 # droid's model catalog: one "<id> <efforts> <default>" line per model, efforts
 # comma-separated, "-" for no reasoning setting and "?" when droid gives no
-# details (default "-" when unknown). The ids are the ones `droid exec` accepts,
-# which it lists when handed an unknown one. Efforts come from `droid exec
-# --help`, which lags behind that list (new models missing, retired ones kept),
-# and for a model it leaves out, from the model registry built into the droid
-# binary — the same table its /model picker reads, which agrees with the help
-# wherever both list a model. Empty if every format changed, in which case
-# nothing is validated and droid gets the last word.
+# details (default "-" when unknown). Ids and efforts come from droid's own
+# model list (droid.list_models over JSON-RPC, what its /model picker shows:
+# see registry.py), and for a model that leaves out, from `droid exec --help`,
+# which lags behind (new models missing, retired ones kept). Empty if every
+# format changed, in which case a run that names no effort goes ahead
+# unchecked, and one that names an effort stops (see the effort check).
 #
-# Asking droid which ids it accepts takes ten seconds or more (it goes to the
-# network), so only the listings (--efforts, --whats-new) do. `catalog local`
-# is what a run uses, to check a model or an effort and to learn the model's
-# default effort: the ids in the help plus the registry's, in about a second. That covers every id droid
-# accepts; the registry also keeps ids droid has retired, and those droid
-# turns down itself.
+# `catalog` asks droid for the list afresh (two seconds): the listings
+# (--efforts, --whats-new) and the last word on "no such model". Only when
+# droid gives no list does it fall back to the ids `droid exec` prints when
+# handed an unknown one, which takes ten seconds or more. `catalog local` is
+# what a run uses, to check a model or an effort and to learn the model's
+# default effort: the ids in the help plus the model list as kept for an hour.
+# That covers every id droid accepts.
 catalog() {
-  local accepted=""
-  [ "${1:-}" = "local" ] || \
-    accepted="$(droid exec -m droid-review-no-such-model --list-tools 2>&1 >/dev/null || true)"
-  HELP="$(droid exec --help 2>/dev/null || true)" ACCEPTED="$accepted" LOCAL="${1:-}" \
+  HELP="$(droid exec --help 2>/dev/null || true)" LOCAL="${1:-}" HERE="$(dirname "$SELF")" \
   python3 -c '
-import mmap, os, re, shutil
+import os, re, subprocess, sys
 section, ids, details = None, [], {}
 for line in os.environ["HELP"].splitlines():
     if line and not line[0].isspace():
@@ -179,24 +178,18 @@ for line in os.environ["HELP"].splitlines():
             efforts = m.group(3).replace(" ", "") if m.group(2) == "Yes" else "-"
             details[m.group(1)] = (efforts, m.group(4) if m.group(2) == "Yes" else "-")
 efforts = {model_id: details[name] for model_id, name in ids if name in details}
-# The registry in the binary: {id:"<id>",name:...,reasoningEffort:{supported:[...],default:"..."}.
-# An id may be a constant (Mn.GPT_6_SOL), defined elsewhere as o.GPT_6_SOL="gpt-6-sol".
-built = {}
-try:
-    with open(os.path.realpath(shutil.which("droid")), "rb") as f:
-        buf = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
-    consts = dict(re.findall(rb"o\.([A-Z0-9_]+)=\"([^\"]+)\"", buf))
-    for m in re.finditer(rb"\{id:(?:\"([^\"]+)\"|[\w$]+\.([A-Z0-9_]+)),(?:newUntil:new Date\(\"[^\"]*\"\),)?name:\"[^\"]*\"[^\x00]{0,3000}?reasoningEffort:\{supported:\[([^\]]*)\],default:\"([^\"]*)\"", buf):
-        if b"{id:" in m.group(0)[4:]:
-            continue   # ran into the next model: this one sets no effort
-        model_id = (m.group(1) or consts.get(m.group(2), m.group(2))).decode()
-        levels = [v.strip(b"\" ").decode() for v in m.group(3).split(b",") if v.strip()]
-        levels = ",".join(levels) if levels and levels != ["none"] else "-"
-        built.setdefault(model_id, (levels, m.group(4).decode() if levels != "-" else "-"))
-except (OSError, TypeError, ValueError):
-    pass
-accepted, listing = [], False
-for line in os.environ["ACCEPTED"].splitlines():
+sys.dont_write_bytecode = True   # no __pycache__ beside the installed skill
+sys.path.insert(0, os.environ["HERE"])
+import registry
+built = {m["id"]: registry.levels(m) for m in registry.models(fresh=not os.environ["LOCAL"])}
+accepted, listing, said = list(built) if not os.environ["LOCAL"] else [], False, ""
+if not os.environ["LOCAL"] and not built:
+    try:
+        said = subprocess.run(("droid", "exec", "-m", "droid-review-no-such-model", "--list-tools"),
+                              capture_output=True, text=True, timeout=120).stderr
+    except (OSError, subprocess.SubprocessError):
+        pass
+for line in said.splitlines():
     if re.match(r"Available (built-in|custom) models:$", line):
         listing = True
     elif listing and line.strip():
@@ -209,7 +202,7 @@ known = [model_id for model_id, _ in ids]
 if os.environ["LOCAL"]:
     known += [model_id for model_id in built if model_id not in known]
 for model_id in accepted or known:
-    print(model_id, *efforts.get(model_id) or built.get(model_id) or ("?", "-"))
+    print(model_id, *built.get(model_id) or efforts.get(model_id) or ("?", "-"))
 '
 }
 
@@ -240,7 +233,7 @@ CHECKS=""
 SESSION=""
 MODELS=""        # comma list: fan out, one child run per model
 EFFORTS=""       # --efforts: list levels instead of running ("all" or a model)
-WHATS_NEW=""     # --whats-new: new, discounted and deprecated models, then exit
+WHATS_NEW=""     # --whats-new: new, discounted and deprecated models and what each droid version added, then exit
 ALL=""           # --all: --history on every branch
 HISTORY=""       # --history: list this repo's reviews, then exit (--all: every branch)
 NOTE=()          # --note <review> <text>: record what was done about a review
@@ -281,11 +274,11 @@ while [ $# -gt 0 ]; do
 done
 
 # --efforts and --whats-new answer "which model, at what level" without a git
-# repo or a run. Both read what droid's /model picker shows beside each model
-# from the registry in the droid binary (see catalog): the "new" badge (until a
-# date), an active promotion (a discount off its token-price multiplier, until a
-# date) and a deprecation with the model droid falls back to. These fields are
-# droid internals, not an interface: a row it cannot read just shows less.
+# repo or a run. Both show what droid's /model picker shows beside each model
+# (registry.py): the "new" badge, a promotion's label with the price it leaves,
+# and a deprecation date. And this skill's own record, models-since.txt: the
+# droid version each model was first seen on, which is how a new model or a new
+# version of one is told from the rest.
 if [ -n "$EFFORTS" ] || [ -n "$WHATS_NEW" ]; then
   command -v droid >/dev/null || die "droid CLI not installed"
   CAT="$(catalog || true)"
@@ -293,7 +286,7 @@ if [ -n "$EFFORTS" ] || [ -n "$WHATS_NEW" ]; then
   SC="$(for s in $SHORTCUTS; do echo "$s $(shortcut "$s")"; done)"
   want="$(shortcut "$EFFORTS" || echo "$EFFORTS")"
   CAT="$CAT" SC="$SC" HERE="$(dirname "$SELF")" DROID_VERSION="$(droid --version 2>/dev/null || true)" python3 -c '
-import datetime as dt, os, re, sys
+import datetime as dt, os, sys
 mode, want = sys.argv[1:3]
 now = dt.datetime.now(dt.timezone.utc)
 cat = [l.split() for l in os.environ["CAT"].splitlines() if l.strip()]
@@ -304,8 +297,8 @@ for l in os.environ["SC"].splitlines():
 sys.dont_write_bytecode = True   # no __pycache__ beside the installed skill
 sys.path.insert(0, os.environ["HERE"])
 import registry
-day = registry.day
-info, family = registry.read(now)
+info, since = registry.read(), registry.since()   # the catalog has just asked droid afresh
+droid_version = os.environ.get("DROID_VERSION") or "?"
 fmt = lambda x: ("%g" % x) + "x"
 def price(mid):
     p = registry.price(info.get(mid))
@@ -313,24 +306,26 @@ def price(mid):
 def notes(mid):
     i, out = info.get(mid) or {}, []
     if i.get("new"):
-        out.append("new until " + i["new"])
+        out.append(i["new"])
     if i.get("promo"):
-        d, _, end, label = i["promo"]
-        out.append("%s until %s (was %s)" % (label, end.strftime("%Y-%m-%d"), fmt(i["price"])))
+        out.append(i["promo"])
     if i.get("dep"):
-        out.append("deprecated %s -> %s" % (i["dep"], i.get("fallback") or "no fallback declared"))
+        out.append("deprecated " + i["dep"])
+    if i.get("disabled"):
+        out.append("disabled")
     return "; ".join(out)
 sc = lambda mid: ",".join(names.get(mid, []))
 if mode == "efforts":
     rows = [r for r in cat if want == "all" or r[0] == want]
     if not rows:
         sys.exit(1)
-    print("%-28s %-8s %-38s %-12s %-7s %s" % ("model", "default", "supported", "shortcut", "price", "notes"))
+    print("%-28s %-8s %-38s %-12s %-7s %-8s %s" % ("model", "default", "supported", "shortcut", "price", "since", "notes"))
     for mid, levels, default in rows:
         levels = {"-": "(no reasoning setting)", "?": "(droid gives none)"}.get(levels, levels)
-        print(("%-28s %-8s %-38s %-12s %-7s %s" % (mid, default, levels, sc(mid), price(mid), notes(mid))).rstrip())
+        print(("%-28s %-8s %-38s %-12s %-7s %-8s %s" % (mid, default, levels, sc(mid), price(mid), since.get(mid, "-"), notes(mid))).rstrip())
     sys.exit(0)
 accepted = [r[0] for r in cat]
+usable = [m for m in accepted if not m.startswith("custom:") and not (info.get(m) or {}).get("disabled")]
 def section(title, pick, line):
     hits = [m for m in accepted if pick(info.get(m) or {})]
     print(title)
@@ -339,38 +334,54 @@ def section(title, pick, line):
     if not hits:
         print("  (none)")
     print()
-print("droid models as of %s UTC (droid %s), from the /model picker data\n" % (now.strftime("%Y-%m-%d %H:%M"), os.environ.get("DROID_VERSION", "?")))
-section("NEW", lambda i: i.get("new"), lambda m, i: "new until " + i["new"])
-section("ON SALE", lambda i: i.get("promo"), lambda m, i: "%s: %s -> %s until %s" % (
-    i["promo"][3], fmt(i["price"]), price(m), i["promo"][2].strftime("%Y-%m-%d")))
-section("DEPRECATED", lambda i: i.get("dep"), lambda m, i: "since %s -> %s" % (
-    i["dep"], i.get("fallback") or "no fallback declared"))
-print("SHORTCUTS against the model families droid lists (newest generation first)")
+print("droid models as of %s UTC (droid %s), from the /model picker data\n" % (now.strftime("%Y-%m-%d %H:%M"), droid_version))
+section("NEW (droid badges these)", lambda i: i.get("new"), lambda m, i: i["new"])
+section("ON SALE", lambda i: i.get("promo"), lambda m, i: "%s: %s now" % (i["promo"], price(m)))
+section("DEPRECATED", lambda i: i.get("dep"), lambda m, i: "since " + i["dep"])
+
+# What came with which droid version, newest first: the models this install
+# lists that the record does not have yet (a droid newer than the last maintain
+# pass), then the last three versions the record has.
+def older(mid):
+    """The versions of this model that were there before it, and whose shortcut that is."""
+    mine = registry.name_and_version(mid)
+    if not mine:
+        return ""
+    prev = [(nv[1], m) for m in usable if m != mid and (nv := registry.name_and_version(m)) and nv[0] == mine[0] and nv[1] < mine[1]]
+    if not prev:
+        return ""
+    m = max(prev)[1]
+    return "newer version of %s%s" % (m, " (%s)" % sc(m) if sc(m) else "")
+groups = {}
+for m in usable:
+    v = since.get(m)
+    if v != "-":
+        groups.setdefault(v, []).append(m)
+print("ADDED, by the droid version each model was first recorded on")
+shown = ([None] if None in groups else []) + sorted((v for v in groups if v), key=registry.version_key, reverse=True)[:3]
+for v in shown:
+    print("  droid %s" % (v or "%s, not recorded yet (newer than this skill)" % droid_version))
+    for m in groups[v]:
+        print(("    %-26s %-14s %s" % (m, sc(m) or "-", older(m))).rstrip())
+if not shown:
+    print("  (none)")
+print()
+
+# droid 1.36 no longer says which models make a family, so a shortcut is held
+# against the other versions of its own id (gpt-6.1-sol against gpt-6.2-sol).
+# A newer model under another name or tier (gemini-4-neon beside
+# gemini-4-hydrogen) shows under ADDED, not here.
+print("SHORTCUTS, each against the other versions of its model")
 for l in os.environ["SC"].splitlines():
     s, mid = l.split()[:2]
-    rank, gens = family.get(mid, (None, []))
-    dep = (info.get(mid) or {}).get("dep")
-    if rank is None:
-        verdict = "(no family listed)"
-    else:
-        # The registry can list a generation before droid takes its id (muse-spark-open, droid 0.244).
-        newer = [g for g, _ in gens[:rank]]
-        taken = [g for g in newer if g in accepted]
-        verdict = "NEWER: " + ", ".join(taken) if taken else "newest in its family"
-        if len(taken) < len(newer):
-            verdict += " (listed, droid does not take it yet: %s)" % ", ".join(g for g in newer if g not in taken)
-    # droid can file a new version as a family of its own (muse-spark-1.3 beside muse-spark-1.2, droid 1.1).
-    v = re.fullmatch(r"(.*?)(\d+(?:\.\d+)*)", mid)
-    if v:
-        ver = lambda x: tuple(int(n) for n in x.split("."))
-        apart = [m for m in accepted if m not in dict(gens) and (w := re.fullmatch(re.escape(v[1]) + r"(\d+(?:\.\d+)*)", m))
-                 and ver(w[1]) > ver(v[2])]
-        if apart:
-            verdict += "; HIGHER VERSION in another family: " + ", ".join(apart)
-    if dep:
-        verdict += "; DEPRECATED -> " + ((info.get(mid) or {}).get("fallback") or "no fallback declared")
-    line = " > ".join(g for g, _ in gens[:4]) + (" > ..." if len(gens) > 4 else "")
-    print("  %-9s %-22s %s" % (s, mid, verdict) + ("   [" + line + "]" if len(gens) > 1 else ""))
+    newer = registry.newer_versions(mid, usable)
+    verdict = "NEWER: " + ", ".join(newer) if newer else "no newer version"
+    if mid not in accepted:
+        verdict = "GONE: droid does not take this id" + ("; " + verdict if newer else "")
+    elif (info.get(mid) or {}).get("dep"):
+        verdict += "; DEPRECATED since " + info[mid]["dep"]
+    v = since.get(mid)
+    print(("  %-12s %-26s %-10s %s" % (s, mid, "" if v in (None, "-") else "(" + v + ")", verdict)).rstrip())
 ' "$([ -n "$WHATS_NEW" ] && echo new || echo efforts)" "${want:-all}" \
     || die "droid has no model '$EFFORTS' (shortcuts: $SHORTCUTS)"
   exit 0
@@ -445,12 +456,9 @@ drop_word() { ASK="${ASK#"$1"}"; ASK="${ASK#"${ASK%%[![:space:]]*}"}"; }
 # but an ask mostly starts with ordinary words, and those must cost nothing:
 # only a word shaped like an id (a digit in it: gpt-6.1-sol, custom:x-0) is
 # looked up, and put to droid if the install does not list it. The few ids
-# without a digit (inkling) are found by a plain search of the droid binary's
-# registry: a fifth of a second for a word that is not there, so that an id
-# is never taken for a word and run on the default model. A model's entry has a
-# shortName after its name; the binary's other {id, name} lists (the readiness
-# checklist's "testing", "docs", "security") do not, and are ordinary words. (mmap's find, not
-# grep: the system grep takes two seconds over the binary.)
+# without a digit (inkling) are looked up in what the install lists and never
+# put to droid, so that an id is not taken for a word and run on the default
+# model, and a word costs no more than the help and the kept model list.
 is_model() {
   ! shortcut "$1" >/dev/null || return 0
   if [[ "$1" =~ ^[a-z][a-z0-9.:-]*[0-9][a-z0-9.:-]*$ ]]; then
@@ -458,11 +466,8 @@ is_model() {
     [ -z "$(catalog_entry "$1")" ] || return 0
     known_model "$1"
   elif [[ "$1" =~ ^[a-z][a-z-]*$ ]]; then
-    python3 -c '
-import mmap, os, re, shutil, sys
-with open(os.path.realpath(shutil.which("droid")), "rb") as f:
-    t = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
-sys.exit(0 if re.search(rb"\{id:\"%s\",(?:newUntil:new Date\(\"[^\"]*\"\),)?name:\"[^\"]*\",shortName:" % re.escape(sys.argv[1].encode()), t) else 1)' "$1" 2>/dev/null
+    load_catalog
+    [ -n "$(catalog_entry "$1")" ]
   else
     return 1
   fi
@@ -575,10 +580,19 @@ if [ -z "$MODELS" ]; then
   EFFORT="${EFFORT:-${WORD_EFFORT:-${SESSION_EFFORT:-${DROID_REVIEW_EFFORT:-}}}}"
 fi
 
+# droid runs an effort a model does not take without a word, at some other
+# level. So a named effort that cannot be checked (droid gave no levels for the
+# model, or no model list at all) stops the run rather than paying for one at a
+# level nobody asked for. DROID_REVIEW_UNCHECKED_EFFORT=1 lets it through.
+unchecked_effort() {
+  [ -z "${DROID_REVIEW_UNCHECKED_EFFORT:-}" ] || return 0
+  die "could not check that $MODEL takes reasoning effort '$EFFORT': $1. Not started, because droid runs an effort a model does not take without saying so. Drop the effort to run at the model's default, or set DROID_REVIEW_UNCHECKED_EFFORT=1 to run anyway; if this persists, droid changed how it lists models (the maintain skill has the checks)"
+}
 CHECK=""
 if [ -z "$MODELS" ] && { [ -n "$EFFORT" ] || ! is_shortcut_target "$MODEL"; }; then
   CHECK=1; known_model "$MODEL" || true
 fi
+[ -z "$CHECK" ] || [ -n "$CATALOG" ] || [ -z "$EFFORT" ] || unchecked_effort "droid gave no model list"
 if [ -n "$CHECK" ] && [ -n "$CATALOG" ]; then
   supported="$(catalog_entry "$MODEL")"
   [ -n "$supported" ] || \
@@ -586,7 +600,7 @@ if [ -n "$CHECK" ] && [ -n "$CATALOG" ]; then
   if [ -n "$EFFORT" ]; then
     case "$supported" in
       -) die "$MODEL has no reasoning effort setting; drop '$EFFORT'" ;;
-      \?) ;;
+      \?) unchecked_effort "droid lists the model without its levels" ;;
       *) case ",$supported," in
            *",$EFFORT,"*) ;;
            *) die "$MODEL takes reasoning effort $supported, not '$EFFORT'" ;;
@@ -773,25 +787,22 @@ def worktree_files():
             out.update(zip(paths, hashes))
     return out
 
+def model_info(mid):
+    """What droid lists beside the model (registry.py), {} when it lists none."""
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, os.environ["HERE"])
+    import registry
+    return registry.read().get(mid) or {}
+
 def model_name(mid):
     """What droid's /model picker calls the model ("GPT-6.1 Sol"), for people to
-    read: from the registry built into the droid binary, then the help's model
-    list (it lags, but has "auto"). None when neither has it."""
+    read: from droid's model list, then the help's (it lags, and keeps models
+    droid has retired). None when neither has it."""
     if not mid:
         return None
-    import mmap, shutil
-    try:
-        with open(os.path.realpath(shutil.which("droid") or ""), "rb") as f:
-            t = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
-        hit = re.search(rb'\{id:"%s",(?:newUntil:new Date\("[^"]*"\),)?name:"([^"]+)"' % re.escape(mid.encode()), t)
-        if not hit:   # the id may be a constant: o.GPT_6_SOL="gpt-6-sol", then {id:Mn.GPT_6_SOL,name:...}
-            const = re.search(rb'\.([A-Z0-9_]+)="%s"' % re.escape(mid.encode()), t)
-            if const:
-                hit = re.search(rb'\{id:[\w$]+\.%s,(?:newUntil:new Date\("[^"]*"\),)?name:"([^"]+)"' % const.group(1), t)
-        if hit:
-            return hit.group(1).decode()
-    except (OSError, ValueError, TypeError):
-        pass
+    name = model_info(mid).get("name")
+    if name:
+        return name
     try:
         out = subprocess.run(("droid", "exec", "--help"), capture_output=True, text=True, timeout=10).stdout
         hit = re.search(r"^\s+%s\s{2,}(.+?)(?: \(default\))?$" % re.escape(mid), out, re.M)
@@ -802,13 +813,7 @@ def model_name(mid):
 def model_price(mid):
     """The token-price multiplier the model costs now, as droid's /model picker
     shows it (a promotion taken off). None when droid gives none."""
-    if not mid:
-        return None
-    sys.dont_write_bytecode = True
-    sys.path.insert(0, os.environ["HERE"])
-    import registry
-    info, _ = registry.read(datetime.datetime.now(datetime.timezone.utc))
-    return registry.price(info.get(mid))
+    return model_info(mid).get("price") if mid else None
 
 def model_hue(mid):
     """Which of the band's colours the model's row takes: its shortcut's place

@@ -70,12 +70,12 @@ Install all three together, because the other two wrap the script in `droid-revi
 
 ## Models
 
-Shortcuts: `glm` (default), `gemini`, `luna`, `auto`, `fable`, `opus`, `sonnet`, `astra`, `sol`, `grok`, `qwen`, `kimi`, `deepseek`, `argon`, `muse`, `nemotron`, `haiku`, `luna-fast`, `beam`, `carbon`, `hydrogen`, `gemini-flash`, `mistral`. Any other model id droid accepts works too. Each runs at droid's default effort unless you name one. Maintainers bump the versions of these shortcuts periodically.
+Shortcuts: `glm` (default), `gemini`, `luna`, `auto`, `fable`, `opus`, `sonnet`, `astra`, `sol`, `grok`, `qwen`, `kimi`, `deepseek`, `argon`, `muse`, `nemotron`, `haiku`, `luna-fast`, `beam`, `carbon`, `hydrogen`, `gemini-flash`, `mistral`, `neon`, `ergo`. Any other model id droid accepts works too. Each runs at droid's default effort unless you name one. Maintainers bump the versions of these shortcuts periodically.
 
 ```bash
 droid-review.sh --models                 # list the shortcuts
 droid-review.sh --efforts luna           # a model's effort levels and default
-droid-review.sh --whats-new              # new, discounted, and deprecated models
+droid-review.sh --whats-new              # new, discounted, and deprecated models, and the models each droid version added
 droid-review.sh --models glm,gemini,grok "the auth changes"   # several, in parallel
 ```
 

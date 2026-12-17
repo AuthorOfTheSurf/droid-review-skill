@@ -29,7 +29,8 @@ On `NOT LOGGED IN`, **stop the pass here**: run no other step, and tell the user
 to log in (start `droid`, then `/login`) and ask again. This is a hard blocker,
 not a check to work around or come back to. Logged out, droid still answers
 `--help` and `--list-tools`, but with a shorter model list and no warning, so
-`--whats-new` and `--efforts` look healthy and are wrong (a pass once reported
+`--whats-new` and `--efforts` look healthy and are wrong, and `record-models.py`
+would record a model under a later droid version than the one it came with (a pass once reported
 `gpt-6.2-sol` as "droid does not take it yet" for this reason), and every real
 run fails with "Authentication failed". Everything found that way has to be
 redone. If the line reads `NOT LOGGED IN` while `droid doctor --checks auth`
@@ -45,9 +46,24 @@ skills/droid-review/droid-review.sh --whats-new
 
 **Echo the `--whats-new` output into your reply verbatim, every run**, before
 anything else. It is what the user sees at the top of droid's `/model` picker
-(new models, discounts and their end dates, deprecations with droid's fallback),
-plus each shortcut checked against droid's own family order, and they decide
-from it. Having it in the transcript is the point.
+(new models, discounts, deprecations), the models each droid version added,
+and each shortcut checked against the other versions of its model, and they
+decide from it. Having it in the transcript is the point.
+
+Its ADDED section opens with `droid X, not recorded yet` when this droid lists
+models `skills/droid-review/models-since.txt` does not have: those are what is
+new since the last pass. Echo the output first, then record them, and commit
+the file with the pass:
+
+```bash
+.claude/skills/maintain-droid-review-skill/record-models.py
+```
+
+`models-since.txt` is the skill's own record of the droid version each model
+was first seen on (`--efforts` shows it as `since`), which is how users tell a
+new model, or a new version of one, from the rest. A line is added once and
+never changed: the version is that of the pass that first saw the model, so
+run the pass on each droid upgrade to keep the versions close to droid's own.
 
 If droid itself is behind, everything below is too; say so, and let the user
 decide whether to update droid first.
@@ -69,16 +85,21 @@ setting blocks them. Either way the reviews run as before, without the band.
 
 Each check is cheap and needs no model run unless it says so.
 
-**Model catalog and efforts.** `catalog()` merges three sources: the ids
-`droid exec -m x --list-tools` accepts (stderr), the `Model details:` in
-`droid exec --help`, and the model registry built into the droid binary — the
-same table the interactive `/model` picker shows, which fills in every model the
-help leaves out. Only the listings (`--efforts`, `--whats-new`) ask for the
-first, which takes ten seconds or more. A run reads `catalog local`, the help
-plus the registry: before its files are written when it has something to check
+**Model catalog and efforts.** `catalog()` reads droid's own model list,
+`droid.list_models` asked over JSON-RPC (`skills/droid-review/registry.py`) —
+what the interactive `/model` picker shows — and for a model that leaves out,
+the `Model details:` in `droid exec --help`. The list takes two seconds, so the
+answer is kept for an hour in the temp folder, per droid binary. The listings
+(`--efforts`, `--whats-new`) ask for it afresh; only when droid gives no list
+do they fall back to the ids `droid exec -m x --list-tools` prints (stderr),
+which takes ten seconds or more. A run reads `catalog local`, the help plus
+the kept list: before its files are written when it has something to check
 (an effort, or a model that is not a shortcut), and otherwise after, for the
-model's default effort. An id those two do not list is put to droid before the
-script says "no such model". A run with no effort named passes droid the
+model's default effort. An id those two do not list is put to droid afresh
+before the script says "no such model". A named effort that cannot be checked
+(no model list, or a model listed without levels) stops the run with exit 2,
+because droid runs an effort a model does not take without a word;
+`DROID_REVIEW_UNCHECKED_EFFORT=1` lets it through. A run with no effort named passes droid the
 model's default as `-r`: left unsaid, droid uses the level in the user's own
 settings (`sessionDefaultSettings.reasoningEffort`) for every model. The run
 still records no effort.
@@ -90,23 +111,37 @@ $d --efforts | awk '/\(droid gives none\)/ && $1 !~ /^custom:/'   # must print n
 ```
 
 Every built-in id must show levels. A built-in id with `(droid gives none)` means
-the registry extraction stopped matching (droid changed its bundle): fix the
-regex in `catalog()`. To confirm the extraction is still trustworthy, check it
+droid's model list stopped answering or changed shape: fix `models()` and
+`levels()` in `registry.py`. Ask droid by hand to see what it says now:
+
+```bash
+printf '%s\n' '{"jsonrpc":"2.0","factoryApiVersion":"1.0.0","type":"request","id":"1","method":"droid.list_models","params":{"includeDisabled":true}}' \
+  | droid exec --input-format stream-jsonrpc -o stream-jsonrpc | head -c 1500
+```
+
+Until droid 1.36 this was read out of the droid binary, whose bundle was
+readable JavaScript; 1.36 compiled it, and every model the help leaves out lost
+its levels at once, so effort checks went quiet and a `"gemini max"` meant to
+exit 2 started a review. To confirm the list is still trustworthy, check it
 against the help wherever both list a model — they must agree exactly:
 
 ```bash
 droid exec --help | sed -n '/Model details:/,/^$/p' | grep ' - '   # eyeball against $d --efforts
 ```
 
-`--whats-new` reads more of the same registry: the `newUntil` badge date,
-`cost.promotions` (discount, start, expiry, label), `deprecation` with its
-`fallbackModelId`, and the family list (`generations:[{id:...},...]`, newest
-first). If every shortcut shows `(no family listed)`, or NEW / ON SALE /
-DEPRECATED are all `(none)` while the user's `/model` shows badges, the
-extraction stopped matching: fix the regexes in `skills/droid-review/registry.py`.
-The same file gives each run the `price` its `.json` records and the band shows
-after the model name (`Muse Spark 1.2 (0.5x)`): a `price` of null on a real run
-means `cost:{tokenMultiplier:...}` stopped matching.
+`--whats-new` reads more of the same list: `isNew` (the badge), `promoLabel`
+(`tokenMultiplier` is the price with the promotion already taken off),
+`deprecated` with `deprecationDate`, and `disabled`. If NEW / ON SALE /
+DEPRECATED are all `(none)` while the user's `/model` shows badges, or every
+price in `--efforts` is `-`, those fields were renamed: fix `read()` in
+`skills/droid-review/registry.py`. The same file gives each run the
+`model_name` and `price` its `.json` records and the band shows
+(`Muse Spark 1.2 (0.5x)`): a `price` of null on a real run means
+`tokenMultiplier` is gone. droid's list has no model families, no fallback for
+a deprecated model and no end date for a badge or a promotion (the binary had
+all three until 1.36): `--whats-new` compares a shortcut with the other
+versions of its own id instead, and the user's `/model` picker is where an end
+date shows.
 
 When the user asks "what levels does X take", `$d --efforts X` is the answer;
 never guess, and never probe with a real run — droid runs an unsupported effort
@@ -116,17 +151,19 @@ without complaint, so a reply proves nothing.
 
 ```bash
 $d --model droid-review-no-such-model      # "droid has no model ..."
-$d "gemini max"                            # "... takes reasoning effort low,medium,high, not 'max'"
+$d "gemini max"                            # "... takes reasoning effort low,medium,high,xhigh, not 'max'"
 ```
 
-`regress.sh` checks both, and that a plain review and a fan-out of shortcuts
-never ask droid for its model list. If either starts droid, the catalog came
+`regress.sh` checks both, that a plain review and a fan-out of shortcuts
+never ask droid which ids it accepts, and that a review asks for the model
+list once. If either starts droid, the catalog came
 back empty: read the stderr line ("could not read droid's model list") and fix
 the parser. The local catalog must know the models the help leaves out: pick
 one (an id `$d --efforts` lists and `droid exec --help` does not) and time a
-bad effort on it. It must exit 2 in about a second, naming the model's levels;
-ten seconds means the registry stopped matching and the run fell back to
-asking droid:
+bad effort on it. It must exit 2 in a second or three, naming the model's
+levels. If droid starts instead ("Unsupported reasoning effort" from droid, a
+log file under `.droid-reviews/`), the model list stopped answering and the
+run had nothing to check against:
 
 ```bash
 time $d --model gpt-6.2-sol --effort nonsense
@@ -190,11 +227,16 @@ current droid version and its `.log` shows turns and a `done` line.
 
 ## 3. Model shortcuts
 
-Start from the SHORTCUTS section of `--whats-new`: it checks each shortcut
-against droid's own family list, newest generation first, and names any newer
-generation and any deprecation with droid's fallback. Do not infer newness from
-the `--list-tools` order (it is not newest first: `gemini-3.1-pro-preview` sits
-above `gemini-3.8-flash`). `--efforts` gives levels, price and notes per model.
+Start from the SHORTCUTS and ADDED sections of `--whats-new`. SHORTCUTS holds
+each shortcut against the other versions of its own id (`gpt-6.1-sol` against
+`gpt-6.2-sol`) and names a newer one and a deprecation. It cannot see a newer
+model under another name or tier (`gemini-4-neon` beside `gemini-4-hydrogen`,
+`kimi-k3.1-pro` after `kimi-k3`), since droid no longer says which models make
+a family: read ADDED for those, every model the last droid versions brought,
+and place each beside the shortcut of its maker yourself. Do not infer newness
+from the `--list-tools` order (it is not newest first: `gemini-3.1-pro-preview`
+sits above `gemini-3.8-flash`). `--efforts` gives levels, price, the droid
+version a model came with and notes per model.
 Report, in one table (shortcut → current → candidate → why):
 
 - **A shortcut's model marked `[Deprecated]` or gone.** These break for users
@@ -202,8 +244,10 @@ Report, in one table (shortcut → current → candidate → why):
   the newest non-deprecated model in the family, naming any tier change
   (pro → flash) and its default effort. Moving off deprecated
   models is the expected outcome; only removing the shortcut needs the user to
-  argue for it. droid's declared fallback is the default candidate.
-- **A newer model in a shortcut's family** (`NEWER:` in `--whats-new`). Name the
+  argue for it. droid no longer declares a fallback, so the candidate is yours
+  to name.
+- **A newer model in a shortcut's family** (`NEWER:` in `--whats-new`, or a
+  model under ADDED from the same maker). Name the
   kind of change — a version bump, a different tier (pro vs. flash), a `-fast`
   variant, a preview. Only a plain version bump is like-for-like; the rest are
   choices.
@@ -211,9 +255,8 @@ Report, in one table (shortcut → current → candidate → why):
   higher effort is opt-in on the run (the user's rule: a max-effort review can
   take half an hour). Do not propose a pin; do note in the table when a
   candidate's *default* level differs from the current model's.
-- **New or discounted models** from `--whats-new` worth a shortcut or a move,
-  with the discount's end date — a sale is a reason to try a model, not to pin
-  a shortcut to it.
+- **New or discounted models** from `--whats-new` worth a shortcut or a move
+  — a sale is a reason to try a model, not to pin a shortcut to it.
 - **Families with no shortcut yet**, listed briefly. Do not propose adding them
   unless the user asks.
 
@@ -238,8 +281,8 @@ recolours the models; a model with no shortcut takes a colour from its id.
 ## 4. Regression — run the script's paths against a stub droid
 
 `stub-droid` (next to this file) answers `exec` runs with canned stream-json
-and forwards `--help` / `--list-tools` / `--version` to the real droid, so this
-costs nothing. `regress.sh` runs every path against it in a throwaway repo and
+and forwards `--help` / `--list-tools` / `--version` and the JSON-RPC model
+list to the real droid, so this costs nothing. `regress.sh` runs every path against it in a throwaway repo and
 checks what each leaves behind:
 
 ```bash

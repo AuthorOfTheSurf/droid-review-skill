@@ -3,7 +3,8 @@
 # what each one leaves behind: exit code, stdout, the review file's header, and
 # the run metadata (.json) — commit, base, uncommitted counts, status. Costs no
 # model run: the stub answers `exec`, the real droid answers --help,
-# --list-tools and --version (so the catalog is real, where a run reads it).
+# --list-tools, --version and the model list asked for over JSON-RPC (so the
+# catalog is real, where a run reads it).
 # Prints one line per check and exits non-zero when any failed.
 #
 #   .claude/skills/maintain-droid-review-skill/regress.sh
@@ -20,7 +21,8 @@ export REAL_DROID
 
 t="$(mktemp -d)"
 trap 'rm -rf "$t"' EXIT
-mkdir -p "$t/bin" "$t/repo"
+mkdir -p "$t/bin" "$t/repo" "$t/cache"
+export DROID_REVIEW_CACHE_DIR="$t/cache"   # droid's model list, asked for once here and kept
 ln -sf "$here/stub-droid" "$t/bin/droid"
 cd "$t/repo" || exit 2
 git init -q -b master && git commit -q --allow-empty -m base
@@ -47,6 +49,11 @@ newest_meta() { ls -t .droid-reviews/*.json | head -1; }
 head_sha="$(git rev-parse HEAD)"
 base_sha="$(git rev-parse master)"
 
+# droid's model list takes two seconds to ask for: asked here, so that no timed
+# run below is the one that pays for it.
+PATH="$t/bin:$PATH" python3 -c 'import sys; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1]); import registry; sys.exit(0 if registry.models() else 1)' "$(dirname "$d")" \
+  || echo "note  droid gave no model list: model names, prices and effort checks fall back to the help"
+
 # 0. Continuing a session before any review exists: no file to look in, and
 # the lookup must not sit waiting on stdin (sleep holds it open).
 sleep 4 | { s=$(date +%s); run "$t/o0" --base master --session last; echo "$RC $(( $(date +%s) - s ))" > "$t/o0.rc"; }
@@ -57,6 +64,7 @@ rm -f .droid-reviews/*.md .droid-reviews/*.json .droid-reviews/*.log
 
 # 1. A review.
 export STUB_DROID_CALLS="$t/calls"
+rm -f "$t/cache"/*   # the runs above asked for droid's model list: this one asks again
 run "$t/o1" --base master
 # The default model at droid's default effort has nothing to check, so nothing
 # slow stands between the command and its files.
@@ -65,6 +73,7 @@ check "review: deleting and moving files blocked" sh -c "grep -q -- '--settings 
 check "review: told to leave the tree alone" grep -q 'do not modify tracked files, commit, or delete, move or clean up' "$t/calls"
 check "review: the log says the command came back" grep -Eq '^\[[^]]*\] turn 2 ↳ Execute returned in [0-9]+s$' "$(sed -n 's/\.md$/.log/;1p' "$t/o1")"
 check "review: droid not asked for its model list" sh -c "! grep -q -- --list-tools '$t/calls'"
+check "review: the model list (levels, name, price) asked for once" sh -c "[ \"\$(grep -c stream-jsonrpc '$t/calls')\" = 1 ]"
 md="$(sed -n 1p "$t/o1")"; m="$(meta_of "$md")"
 check "review: exit 0"                     [ "$RC" = 0 ]
 check "review: prints path and session"    [ "$(wc -l < "$t/o1")" -eq 2 ]
@@ -97,7 +106,7 @@ check "session last: says continuing"      grep -q '^continuing ' "$t/o2.err"
 check "session last: records what it continues" json "$m2" "m['continues']['review']=='$md'"
 check "session last: same model"           json "$m2" 'm["model"]=="glm-5.3-flash" and m["effort"] is None'
 check "review: droid's name for the model" json "$m" 'm["model_name"]=="GLM-5.3-Flash"'
-check "review: records a price (none from the stub)" json "$m" '"price" in m'
+check "review: records the model's price"    json "$m" 'm["price"]>0'
 check "review: glm, the first shortcut, is the band's first colour" json "$m" 'm["hue"]==0'
 check "review: round 1, no effort pinned"  json "$m" 'm["round"]==1 and m["effort"] is None'
 check "session last: round 2"              json "$m2" 'm["round"]==2'
@@ -117,10 +126,17 @@ run "$t/o2e" --base master --model droid-review-no-such-model
 check "unknown model: exit 2, says so"     sh -c "[ '$RC' = 2 ] && grep -q \"droid has no model 'droid-review-no-such-model'\" '$t/o2e.err'"
 run "$t/o2f" --base master glm --effort nonsense
 check "unknown effort: exit 2, lists the levels" sh -c "[ '$RC' = 2 ] && grep -q 'takes reasoning effort .*, not .nonsense.' '$t/o2f.err'"
-"$d" --efforts > "$t/efforts" 2>&1   # the real droid: the registry is read from its binary
+"$d" --efforts > "$t/efforts" 2>&1   # the real droid: its own model list
 check "catalog: models have a price"        grep -Eq '^glm-5.3-flash .* [0-9.]+x' "$t/efforts"
 check "catalog: every built-in model has its levels" sh -c "grep -q '^glm-5.3-flash ' '$t/efforts' && ! grep -v '^custom:' '$t/efforts' | grep -q 'droid gives none'"
-check "neither started droid"              sh -c "! grep -q stream-json '$t/calls'"
+check "neither started droid"              sh -c "! grep -q -- '-o stream-json ' '$t/calls'"
+
+# An effort that cannot be checked stops the run: droid would run it at some other level.
+mkdir -p "$t/nocache"
+DROID_REVIEW_CACHE_DIR="$t/nocache" STUB_DROID_NO_MODELS=1 run "$t/o2n" --base master "sol max"
+check "effort, no model list: exit 2, says why" sh -c "[ '$RC' = 2 ] && grep -q \"could not check that gpt-6.2-sol takes reasoning effort 'max'\" '$t/o2n.err'"
+DROID_REVIEW_CACHE_DIR="$t/nocache" STUB_DROID_NO_MODELS=1 run "$t/o2o" --base master sol
+check "no effort, no model list: runs"      [ "$RC" = 0 ]
 
 # Ordinary words of an ask are not looked up as models.
 : > "$t/calls"
@@ -135,7 +151,7 @@ run "$t/o2h" --base master "glm,minimax,nonsuch look at x"
 check "mixed model list: exit 2, names each" sh -c "[ '$RC' = 2 ] && grep -q \"^no model 'minimax' in glm,minimax,nonsuch (did you mean .*minimax-m3\" '$t/o2h.err' && grep -q \"^no model 'nonsuch' in glm,minimax,nonsuch\$\" '$t/o2h.err' && grep -q '^shortcuts: glm ' '$t/o2h.err'"
 run "$t/o2i" --base master --models glm,minimax
 check "mixed --models: the same"           sh -c "[ '$RC' = 2 ] && grep -q \"^no model 'minimax' in glm,minimax (did you mean\" '$t/o2i.err'"
-check "neither started droid"              sh -c "! grep -q stream-json '$t/calls'"
+check "neither started droid"              sh -c "! grep -q -- '-o stream-json ' '$t/calls'"
 run "$t/o2j" --base master "first,second, then the rest"
 check "commas with no model: an ask"       sh -c "[ '$RC' = 0 ] && grep -q '^- asked: first,second, then the rest' \"\$(sed -n 1p '$t/o2j')\""
 run "$t/o2k" --base master "sonnet the auth changes"
