@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # A stand-in droid for exercising droid-review.sh without spending a model run.
 # Put this file's directory first on PATH under the name `droid` (a symlink),
-# and set REAL_DROID to the real binary so --help / --list-tools (the catalog)
-# still answer truthfully:
+# and set REAL_DROID to the real binary so --help / --list-tools and the model
+# list asked for over JSON-RPC (the catalog) still answer truthfully:
 #
 #   mkdir -p "$tmp/bin" && ln -sf "$PWD/stub-droid" "$tmp/bin/droid"
 #   REAL_DROID="$(command -v droid)" PATH="$tmp/bin:$PATH" droid-review.sh ...
@@ -28,7 +28,7 @@ set -euo pipefail
 
 for a in "$@"; do
   case "$a" in
-    --help|--list-tools|--version)
+    --help|--list-tools|--version|stream-jsonrpc)
       [ -n "${REAL_DROID:-}" ] && exec "$REAL_DROID" "$@"
       exit 1 ;;
   esac

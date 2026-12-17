@@ -1,7 +1,7 @@
 ---
 name: droid-review
 description: Second-opinion code review of the current branch from Factory's droid (GLM by default, any droid model), triaged against the code, fixed, and re-checked. Human-invoked, near merge — run only when the user asks for a droid review or to triage one, never on your own initiative. For a review that is not droid's structured code review, use droid-feedback instead.
-argument-hint: "[glm|gemini|luna|auto|fable|opus|sonnet|astra|sol|grok|qwen|kimi|deepseek|argon|muse|nemotron|haiku|luna-fast|beam|carbon|hydrogen|gemini-flash|mistral|a,b,c] [effort] [focus]"
+argument-hint: "[glm|gemini|luna|auto|fable|opus|sonnet|astra|sol|grok|qwen|kimi|deepseek|argon|muse|nemotron|haiku|luna-fast|beam|carbon|hydrogen|gemini-flash|mistral|neon|ergo|a,b,c] [effort] [focus]"
 ---
 
 # droid review → triage → fix → re-check
@@ -35,8 +35,9 @@ the rest is optional emphasis on top of `/review`. So `/droid-review luna the
 auth changes` is Luna at droid's default effort, weighted toward auth. No
 shortcut pins an effort: a higher one is opt-in, only when the user names it. `--models`
 prints the shortcuts, `--efforts [model]` every level a model
-takes and its default, `--whats-new` what droid marks new, on sale or
-deprecated; an effort the model does not support
+takes, its default and the droid version it came with, `--whats-new` what
+droid marks new, on sale or deprecated and the models each droid version
+added (what to show a user who asks what is new to try); an effort the model does not support
 fails before droid runs, so relay that message. Only when the user names a
 model in prose the script cannot read ("use the Gemini one") translate it to
 the shortcut or `--model`. The base branch is detected (origin/HEAD, else

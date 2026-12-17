@@ -1,72 +1,157 @@
-"""What droid's /model picker shows beside each model, read from the registry
-built into the droid binary: its token-price multiplier and any promotion on it
-(a discount until a date), the "new" badge, a deprecation with the model droid
-falls back to, and the model families. These are droid internals, not an
-interface: a field it cannot read is left out.
+"""What droid says about its models, asked of droid itself: `droid.list_models`
+over JSON-RPC, the list its /model picker shows. Each model comes with its
+reasoning levels and default, its display name, the token-price multiplier it
+costs now (a promotion already taken off), a promotion's label, the "new"
+badge and a deprecation date. It takes about two seconds, so the answer is
+kept for an hour in the temp folder, per droid binary; the listings (--efforts,
+--whats-new) always ask again.
 
-droid-review.sh reads it for --efforts and --whats-new, and for the price a run
-records in its .json."""
+droid's bundle was readable JavaScript until 1.36 and this file used to read
+the registry out of the binary, with the model families, the fallback of a
+deprecated model and the end date of a badge or a promotion. droid's own
+answer has none of those three.
 
-import datetime as dt
-import mmap
+models-since.txt, beside this file, is this skill's own record: the droid
+version each model was first seen on (see its header).
+
+droid-review.sh reads all of it: the catalog, --efforts and --whats-new, and
+the name and price a run records in its .json."""
+
+import hashlib
+import json
 import os
 import re
 import shutil
+import subprocess
+import tempfile
+import time
 
-day = lambda s: dt.datetime.fromisoformat(s.replace("Z", "+00:00"))
+REQUEST = {"jsonrpc": "2.0", "factoryApiVersion": "1.0.0", "type": "request", "id": "1",
+           "method": "droid.list_models", "params": {"includeDisabled": True}}
+TTL_S = 3600
+_memo = None
 
 
-def read(now):
-    """({model id: {price, promo, new, dep, fallback}}, {model id: (rank, generations)}) as of `now`."""
-    info, family = {}, {}
+def _cache_path():
+    exe = shutil.which("droid")
     try:
-        with open(os.path.realpath(shutil.which("droid")), "rb") as f:
-            t = mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ)
-        # Match from the literal: a leading [\w$]+ makes the scan of the binary take seconds.
-        promos = {}
-        for m in re.finditer(rb"=\{discount:([\d.]+),startsAt:new Date\(\"([^\"]+)\"\),expiresAt:new Date\(\"([^\"]+)\"\),label:\"([^\"]*)\"\}", t):
-            name = re.search(rb"([\w$]+)$", t[max(0, m.start() - 40):m.start()])
-            if name:
-                promos[name.group(1).decode()] = (float(m.group(1)), day(m.group(2).decode()), day(m.group(3).decode()), m.group(4).decode())
-        # Keys are quoted ("gpt-6-sol":{id:...) or bare (inkling:{id:...).
-        for m in re.finditer(rb":\{id:\"([\w.:-]+)\",(?:newUntil:new Date\(\"([^\"]*)\"\),)?name:", t):
-            mid = m.group(1).decode()
-            key = re.search(rb"[{,]\"?([\w.:-]+)\"?$", t[max(0, m.start() - 80):m.start()])
-            if not key or key.group(1) != m.group(1) or mid in info:
+        real = os.path.realpath(exe)
+        st = os.stat(real)
+    except (OSError, TypeError):
+        return None
+    key = hashlib.sha1(("%s %d %d" % (real, st.st_mtime_ns, st.st_size)).encode()).hexdigest()[:12]
+    folder = os.environ.get("DROID_REVIEW_CACHE_DIR") or tempfile.gettempdir()
+    return os.path.join(folder, "droid-review-models-%d-%s.json" % (os.getuid(), key))
+
+
+def models(fresh=False):
+    """droid's models as it lists them, one dict each; [] when droid gives none.
+    `fresh` asks droid whatever is kept."""
+    global _memo
+    if _memo is not None and not fresh:
+        return _memo
+    path = _cache_path()
+    if path and not fresh:
+        try:
+            st = os.stat(path)
+            if st.st_uid == os.getuid() and 0 <= time.time() - st.st_mtime < TTL_S:
+                with open(path, encoding="utf-8") as f:
+                    kept = json.load(f)
+                if isinstance(kept, list) and kept:
+                    _memo = kept
+                    return kept
+        except (OSError, ValueError):
+            pass
+    found = []
+    try:
+        out = subprocess.run(("droid", "exec", "--input-format", "stream-jsonrpc", "-o", "stream-jsonrpc"),
+                             input=json.dumps(REQUEST) + "\n", capture_output=True, text=True,
+                             encoding="utf-8", errors="replace", timeout=30).stdout
+        for line in out.splitlines():
+            try:
+                msg = json.loads(line)
+            except ValueError:
                 continue
-            body = t[m.end():m.end() + 4000].decode("latin-1")
-            nxt = re.search(r",\"?[\w.:-]+\"?:\{id:\"", body)
-            body = body[:nxt.start()] if nxt else body
-            g = lambda rx: (re.search(rx, body) or [None, None])[1]
-            price = g(r"cost:\{tokenMultiplier:([\d.]+)")
-            promo = None
-            for ref in (g(r"promotions:\[([^\]]*)\]") or "").split(","):
-                p = promos.get(ref.strip())
-                if p and p[1] <= now < p[2]:
-                    promo = p
-                    break
-            new = g(r"newUntil:new Date\(\"([^\"]+)\"\)") or (m.group(2) or b"").decode() or None
-            info[mid] = {
-                "price": float(price) if price else None, "promo": promo,
-                "new": new[:10] if new and now < day(new) else None,
-                "dep": g(r"deprecation:\{date:\"([^\"]+)\""), "fallback": g(r"fallbackModelId:\"([^\"]+)\""),
-            }
-        # Families, newest generation first: {generations:[{id:"glm-5.3"},{id:"glm-5.2",variants:["glm-5.2-fast"]},...]}
-        first = t.find(b"generations:[{id:")
-        if first >= 0:
-            for fam in re.findall(rb"generations:\[((?:\{[^{}]*\},?)+)\]", t[first:first + 30000]):
-                gens = [(g.decode(), [v.decode() for v in re.findall(rb"\"([^\"]+)\"", vs)])
-                        for g, vs in re.findall(rb"\{id:\"([^\"]+)\"(?:,variants:\[([^\]]*)\])?", fam)]
-                for rank, (g, variants) in enumerate(gens):
-                    for mid in [g] + variants:
-                        family.setdefault(mid, (rank, gens))
-    except (OSError, TypeError, ValueError):
+            if isinstance(msg, dict) and msg.get("id") == "1" and isinstance(msg.get("result"), dict):
+                found = [m for m in msg["result"].get("models") or [] if isinstance(m, dict) and m.get("id")]
+    except (OSError, subprocess.SubprocessError):
         pass
-    return info, family
+    if found and path:
+        try:
+            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".droid-review-models-")
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(found, f)
+            os.replace(tmp, path)
+        except OSError:
+            pass
+    if found:
+        _memo = found
+    return found
+
+
+def levels(m):
+    """(levels, default) as the catalog prints them: "-" for a model with no
+    reasoning setting, "?" when droid gives no levels."""
+    lv = [str(x) for x in m.get("supportedReasoningEfforts") or []]
+    if not lv:
+        return "?", "-"
+    if lv == ["none"]:
+        return "-", "-"
+    return ",".join(lv), str(m.get("defaultReasoningEffort") or "-")
+
+
+def read(fresh=False):
+    """{model id: {name, price, promo, new, dep, disabled}}: what the picker shows beside it."""
+    info = {}
+    for m in models(fresh):
+        price = m.get("tokenMultiplier")
+        info[m["id"]] = {
+            "name": m.get("displayName"),
+            "price": price if isinstance(price, (int, float)) and not isinstance(price, bool) else None,
+            "promo": m.get("promoLabel") or None,
+            "new": (m.get("newBadgeLabel") or "new") if m.get("isNew") else None,
+            "dep": (m.get("deprecationDate") or "yes") if m.get("deprecated") else None,
+            "disabled": bool(m.get("disabled")),
+        }
+    return info
 
 
 def price(i):
-    """The multiplier a model costs now, its promotion taken off; None when droid gives none."""
-    if not i or i.get("price") is None:
-        return None
-    return round(i["price"] * (1 - i["promo"][0]), 4) if i.get("promo") else i["price"]
+    """The multiplier a model costs now; None when droid gives none."""
+    return i.get("price") if i else None
+
+
+def since():
+    """{model id: the droid version it was first recorded on, "-" for before the record began}."""
+    out = {}
+    try:
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "models-since.txt"), encoding="utf-8") as f:
+            for line in f:
+                parts = line.split("#")[0].split()
+                if len(parts) == 2:
+                    out.setdefault(parts[0], parts[1])
+    except OSError:
+        pass
+    return out
+
+
+def version_key(v):
+    """A droid or model version ("1.36.0", "4-5") as something that sorts."""
+    return tuple(int(n) for n in re.findall(r"\d+", v))
+
+
+def name_and_version(mid):
+    """("gpt-", "-astra"), (6, 2) for gpt-6.2-astra: the id around its first
+    version number, and that number. Two ids with the same name are versions of
+    one model. None for an id with no number."""
+    m = re.match(r"(.*?)(\d+(?:[.-]\d+)*)(.*)$", mid)
+    return ((m.group(1), m.group(3)), version_key(m.group(2))) if m else None
+
+
+def newer_versions(mid, ids):
+    """The ids in `ids` that are a higher version of `mid`, highest first."""
+    mine = name_and_version(mid)
+    if not mine:
+        return []
+    hits = [(nv[1], i) for i in ids if i != mid and (nv := name_and_version(i)) and nv[0] == mine[0] and nv[1] > mine[1]]
+    return [i for _, i in sorted(hits, reverse=True)]
