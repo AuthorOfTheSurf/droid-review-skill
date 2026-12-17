@@ -1,7 +1,7 @@
 ---
 name: droid-review
 description: Second-opinion code review of the current branch from Factory's droid (GLM by default, any droid model), triaged against the code, fixed, and re-checked. Human-invoked, near merge — run only when the user asks for a droid review or to triage one, never on your own initiative. For a review that is not droid's structured code review, use droid-feedback instead.
-argument-hint: "[glm|gemini|luna|auto|fable|opus|sonnet|astra|sol|grok|qwen|kimi|deepseek|argon|muse|nemotron|haiku|luna-fast|beam|carbon|hydrogen|gemini-flash|mistral|neon|ergo|a,b,c] [effort] [focus]"
+argument-hint: "[glm|gemini|luna|auto|fable|opus|sonnet|astra|sol|grok|qwen|kimi|deepseek|argon|muse|nemotron|haiku|luna-fast|beam|carbon|hydrogen|gemini-flash|mistral|neon|ergo|a,b:effort,c] [effort] [focus]"
 ---
 
 # droid review → triage → fix → re-check
@@ -93,8 +93,12 @@ or "review it on glm and gemini"), fan out in one command:
 .claude/skills/droid-review/droid-review.sh "glm,gemini,grok <focus>"   # same, from $ARGUMENTS
 ```
 
-Each model runs in parallel at its shortcut's default effort (`--effort` applies
-to all). `--models` alone still lists the shortcuts. Do not put a model word in
+Each model runs in parallel at its shortcut's default effort. `--effort` applies
+to all; a model takes its own as `model:effort` (`glm,gemini,grok:low`), which
+wins over `--effort` for that model. Use it when one model would hold the
+batch up at its default (grok at `high` can reason for ten minutes), or to run
+one model at two levels (`grok:low,grok:high`). Every effort is checked before
+any model starts. `--models` alone still lists the shortcuts. Do not put a model word in
 the focus as well; the script refuses that. Run it in the background: stderr
 has one line per state change (started + log path, a new turn at most every
 30s per model, `ok`/`FAILED` with the result path); read that output to follow

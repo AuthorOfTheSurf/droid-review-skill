@@ -30,6 +30,9 @@ Benefits: Ship features & fixes with greater confidence. Solicit review from mul
 # Review with multiple models in parallel
 /droid-review glm,luna,muse
 
+# One of them at its own effort (grok is slow at its default)
+/droid-review glm,luna,grok:low
+
 # Request feedback on copywriting with a specific model
 /droid-feedback sol review the copy on the front page
 
@@ -77,6 +80,7 @@ droid-review.sh --models                 # list the shortcuts
 droid-review.sh --efforts luna           # a model's effort levels and default
 droid-review.sh --whats-new              # new, discounted, and deprecated models, and the models each droid version added
 droid-review.sh --models glm,gemini,grok "the auth changes"   # several, in parallel
+droid-review.sh --models glm,gemini,grok:low "the auth changes"   # grok at low effort, the others at their defaults
 ```
 
 ## What droid does in your repo

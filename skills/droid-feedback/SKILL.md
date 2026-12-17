@@ -1,7 +1,7 @@
 ---
 name: droid-feedback
 description: Ask Factory's droid anything in plain words — the copy, the API shape, a design question, a question that has nothing to do with the code — with the ask sent as the user wrote it, then weigh what comes back and apply only what the user picks. Human-invoked; run only when the user asks for droid feedback, never on your own initiative. For a structured code review, use droid-review instead.
-argument-hint: "[glm|gemini|luna|auto|fable|opus|sonnet|astra|sol|grok|qwen|kimi|deepseek|argon|muse|nemotron|haiku|luna-fast|beam|carbon|hydrogen|gemini-flash|mistral|neon|ergo|a,b,c] [effort] <ask>"
+argument-hint: "[glm|gemini|luna|auto|fable|opus|sonnet|astra|sol|grok|qwen|kimi|deepseek|argon|muse|nemotron|haiku|luna-fast|beam|carbon|hydrogen|gemini-flash|mistral|neon|ergo|a,b:effort,c] [effort] <ask>"
 ---
 
 # droid feedback → weigh → propose → re-check
@@ -69,7 +69,9 @@ the id. droid's progress streams into a `.log` beside the result while it runs
 **Several models at once.** For the same ask on more than one model
 (`/droid-feedback gemini,luna,grok <ask>`), pass the comma list as the first
 word or with `--models gemini,luna,grok "<ask>"`. They run in parallel, each at
-its shortcut's default effort, and the ask must not also start with a model
+its shortcut's default effort unless it carries its own as `model:effort`
+(`gemini,luna,grok:low`: grok at low, the others at their defaults; use it when
+one model would hold the batch up), and the ask must not also start with a model
 word. Run it in the background and read its output: stderr has a line per
 state change (started with the log path, turns at most every 30s, `ok`/`FAILED`
 with the result path); stdout ends with `model<TAB>status<TAB>path<TAB>session`

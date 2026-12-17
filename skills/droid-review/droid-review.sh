@@ -16,6 +16,7 @@
 #   droid-review.sh --efforts [model]     # every model's effort levels, default, price and the droid version it came with, or one's
 #   droid-review.sh --whats-new           # models droid marks new, on sale or deprecated, and the models each droid version added
 #   droid-review.sh --models gemini,luna,grok "<ask>"   # the same ask on each, in parallel
+#   droid-review.sh --models gemini,luna,grok:low "<ask>"   # grok at low effort, the others at their defaults
 #   droid-review.sh "gemini,luna the auth changes"      # same fan-out, as the first word
 #   droid-review.sh --checks docs/testing.md   # inline a file listing how to verify this repo
 #   droid-review.sh --session <id> "re-check the fixes in HEAD"
@@ -141,6 +142,17 @@ shortcut() {
 is_effort() {
   case "$1" in off|none|minimal|low|medium|high|xhigh|max) return 0 ;; esac
   return 1
+}
+# A model may carry its own effort after a colon: grok:low. In a list that is
+# how one model runs at another level than the rest (grok at its default
+# effort can take ten minutes where the others take two). An id may hold
+# colons of its own (custom:gpt-5-codex-0), so only a last part that is an
+# effort level is one: custom:gpt-5-codex-0:low.
+entry_effort() {   # the effort an entry names, or nothing
+  if [[ "$1" == *:* ]] && is_effort "${1##*:}"; then echo "${1##*:}"; fi
+}
+entry_model() {    # the entry without it
+  if [[ "$1" == *:* ]] && is_effort "${1##*:}"; then echo "${1%:*}"; else echo "$1"; fi
 }
 
 # droid's model catalog: one "<id> <efforts> <default>" line per model, efforts
@@ -503,7 +515,7 @@ first="${ASK%%[[:space:]]*}"
 if [ -z "$MODELS" ] && [ -z "$NAMED_MODEL" ] && [[ "$first" == *,* ]] && [[ "$first" =~ $MODEL_LIST ]]; then
   known=0; unknown=()
   for m in ${first//,/ }; do
-    if is_model "$m"; then known=$((known + 1)); else unknown+=("$m"); fi
+    if is_model "$(entry_model "$m")"; then known=$((known + 1)); else unknown+=("$m"); fi
   done
   if [ "$known" -gt 0 ] && [ ${#unknown[@]} -gt 0 ]; then
     no_such_models "$first" "${unknown[@]}"
@@ -517,17 +529,45 @@ if [ -n "$MODELS" ]; then
   # Children get --model, so a model word left in the ask would reach droid as text.
   word="${ASK%%[[:space:]]*}"
   if [ -n "$word" ] && is_model "$word"; then
-    die "'$word' is a model; name the models in --models only (effort: --effort)"
+    die "'$word' is a model; name the models in --models only (effort: --effort for all of them, model:effort for one)"
   fi
   unknown=()
   for m in ${MODELS//,/ }; do
-    ! shortcut "$m" >/dev/null || continue
-    known_model "$m" || [ -z "$CATALOG" ] || unknown+=("$m")
+    id="$(entry_model "$m")"
+    ! shortcut "$id" >/dev/null || continue
+    known_model "$id" || [ -z "$CATALOG" ] || unknown+=("$m")
   done
   [ ${#unknown[@]} -eq 0 ] || no_such_models "$MODELS" "${unknown[@]}"
+  # Every effort named, a model's own or --effort for the rest, is checked
+  # here: a child that turned its effort down would fail alone while the others
+  # ran, and the batch would have to be paid for again. A model whose levels
+  # droid does not give is left to its child, which stops.
+  bad=()
+  for m in ${MODELS//,/ }; do
+    e="$(entry_effort "$m")"; e="${e:-$EFFORT}"
+    [ -n "$e" ] || continue
+    id="$(entry_model "$m")"; id="$(shortcut "$id" || echo "$id")"
+    load_catalog
+    supported="$(catalog_entry "$id")"
+    case "$supported" in
+      ""|\?) ;;
+      -) bad+=("$id has no reasoning effort setting; drop '$e'") ;;
+      *) case ",$supported," in
+           *",$e,"*) ;;
+           *) bad+=("$id takes reasoning effort $supported, not '$e'") ;;
+         esac ;;
+    esac
+  done
+  if [ ${#bad[@]} -gt 0 ]; then
+    for m in "${bad[@]}"; do echo "$m" >&2; done
+    die "no run started; a model takes its own effort as model:effort (grok:low), --effort is for the rest"
+  fi
 elif [ -z "$MODEL" ] && [ -n "$ASK" ]; then
   word="${ASK%%[[:space:]]*}"
-  if is_model "$word"; then
+  if [ -n "$(entry_effort "$word")" ] && is_model "$(entry_model "$word")"; then
+    # grok:low, as in a list.
+    MODEL="$(entry_model "$word")"; WORD_EFFORT="$(entry_effort "$word")"; NAMED_MODEL=1; drop_word "$word"
+  elif is_model "$word"; then
     MODEL="$word"; NAMED_MODEL=1; drop_word "$word"
     word="${ASK%%[[:space:]]*}"
     if [ -n "$word" ] && is_effort "$word"; then WORD_EFFORT="$word"; drop_word "$word"; fi
@@ -993,12 +1033,11 @@ fan_out() {
   cp "$(dirname "$SELF")/registry.py" "$tmpd/registry.py"   # what the copy reads model prices with
   [ -t 2 ] && board=1 && cols="$(tput cols 2>/dev/null || echo 100)"
 
-  # What every child gets besides its --model.
-  local args=()
+  # What every child gets besides its --model and its effort.
+  local args=() effort
   [ "$SCOPE" = "branch" ] && args+=(--base "$BASE")
   [ "$MODE" = "feedback" ] && args+=(--feedback)
   [ "$SCOPE" = "uncommitted" ] && args+=(--uncommitted)
-  [ -n "$EFFORT" ] && args+=(--effort "$EFFORT")
   [ -n "$CHECKS" ] && args+=(--checks "$CHECKS")
   [ -n "$ASK" ] && args+=("$ASK")
 
@@ -1008,11 +1047,13 @@ fan_out() {
   for m in ${MODELS//,/ }; do
     NAMES[n]="$m"; STATE[n]="run"; LOGS[n]=""; RESULT[n]=""; SESS[n]=""
     DUR[n]=0; INFO[n]="starting"; TURN[n]=0; NOTED[n]=-999
+    # The model's own effort (grok:low), else the one named for all, else none.
+    effort="$(entry_effort "$m")"; effort="${effort:-$EFFORT}"
     (
       rc=0
       _DROID_REVIEW_CHILD="$tmpd/$n.log" _DROID_REVIEW_STAMP="$STAMP" \
         _DROID_REVIEW_CATALOG="$CATALOG" \
-        bash "$tmpd/droid-review.sh" ${args[@]+"${args[@]}"} --model "$m" \
+        bash "$tmpd/droid-review.sh" ${args[@]+"${args[@]}"} --model "$(entry_model "$m")" ${effort:+--effort "$effort"} \
         > "$tmpd/$n.out" 2> "$tmpd/$n.err" || rc=$?
       echo "$rc" > "$tmpd/$n.rc.tmp" && mv "$tmpd/$n.rc.tmp" "$tmpd/$n.rc"
     ) &
@@ -1110,7 +1151,7 @@ fan_out() {
     echo "- scope: ${WHAT:-none: the ask alone}"
     echo "- branch: ${BRANCH:-detached HEAD} at $(git rev-parse --short HEAD)"
     [ -z "$ASK" ] || echo "- asked: $ASK"
-    [ -z "$EFFORT" ] || echo "- effort: $EFFORT"
+    [ -z "$EFFORT" ] || echo "- effort: $EFFORT (a model named with its own, as model:effort, ran at that)"
     echo
     echo "| model | status | time | words | session | result |"
     echo "|---|---|---|---|---|---|"
