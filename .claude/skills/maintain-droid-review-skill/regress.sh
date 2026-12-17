@@ -162,6 +162,26 @@ check "sonnet shortcut: Sonnet reviews"    sh -c "[ '$RC' = 0 ] && grep -q '^- m
 run "$t/o3" --base master --models glm,gemini
 check "fan-out: droid not asked for its model list" sh -c "! grep -q -- --list-tools '$t/calls'"
 check "fan-out: exit 0"                    [ "$RC" = 0 ]
+
+# A model in a list takes its own effort as model:effort; --effort is for the rest.
+: > "$t/calls"
+run "$t/o3e" --base master --models glm,gemini:low --effort max
+check "fan-out, own effort: exit 0"        [ "$RC" = 0 ]
+check "fan-out, own effort: gemini at low" grep -Eq -- '-m gemini-4-hydrogen .*-r low ' "$t/calls"
+check "fan-out, own effort: glm at the one for all" grep -Eq -- '-m glm-5.3-flash .*-r max ' "$t/calls"
+check "fan-out, own effort: recorded"      json "$(ls -t .droid-reviews/*gemini-4-hydrogen*.json | head -1)" 'm["effort"]=="low"'
+: > "$t/calls"
+run "$t/o3f" --base master "glm,gemini:low look at x"
+check "fan-out, own effort as first word: glm at its default" sh -c "[ '$RC' = 0 ] && grep -Eq -- '-m glm-5.3-flash .*-r high ' '$t/calls' && grep -Eq -- '-m gemini-4-hydrogen .*-r low ' '$t/calls'"
+check "fan-out, own effort: the ask without the list" grep -q '^- asked: look at x' "$(tail -1 "$t/o3f")"
+: > "$t/calls"
+run "$t/o3g" --base master --models glm:medium,gemini:low
+check "fan-out, effort a model lacks: exit 2, none started" sh -c "[ '$RC' = 2 ] && grep -q \"glm-5.3-flash takes reasoning effort low,high,max, not 'medium'\" '$t/o3g.err' && ! grep -q -- '-o stream-json ' '$t/calls'"
+run "$t/o3h" --base master --models glm,gemini:nonsense
+check "fan-out, no such effort: exit 2"    sh -c "[ '$RC' = 2 ] && grep -q \"^no model 'gemini:nonsense'\" '$t/o3h.err'"
+: > "$t/calls"
+run "$t/o3i" --base master "glm:max the auth changes"
+check "one model with its effort: used"    sh -c "[ '$RC' = 0 ] && grep -Eq -- '-m glm-5.3-flash .*-r max ' '$t/calls' && grep -q '^- asked: the auth changes' \"\$(sed -n 1p '$t/o3i')\""
 check "fan-out: two ok lines"              [ "$(grep -c "	ok	" "$t/o3")" = 2 ]
 for p in $(grep '	' "$t/o3" | cut -f3); do
   check "fan-out: $(basename "$p") metadata ok" json "$(meta_of "$p")" 'm["status"]=="ok"'
