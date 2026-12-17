@@ -85,19 +85,21 @@ setting blocks them. Either way the reviews run as before, without the band.
 
 Each check is cheap and needs no model run unless it says so.
 
-**Model catalog and efforts.** `catalog()` merges three sources: the ids
-`droid exec -m x --list-tools` accepts (stderr), the `Model details:` in
-`droid exec --help`, and droid's own model list, `droid.list_models` asked over
-JSON-RPC (`skills/droid-review/registry.py`) — what the interactive `/model`
-picker shows, which fills in every model the help leaves out. It takes two
-seconds, so the answer is kept for an hour in the temp folder, per droid
-binary. Only the listings (`--efforts`, `--whats-new`) ask for the first, which
-takes ten seconds or more, and they ask for the model list afresh. A run reads
-`catalog local`, the help plus the model list: before its files are written
-when it has something to check
+**Model catalog and efforts.** `catalog()` reads droid's own model list,
+`droid.list_models` asked over JSON-RPC (`skills/droid-review/registry.py`) —
+what the interactive `/model` picker shows — and for a model that leaves out,
+the `Model details:` in `droid exec --help`. The list takes two seconds, so the
+answer is kept for an hour in the temp folder, per droid binary. The listings
+(`--efforts`, `--whats-new`) ask for it afresh; only when droid gives no list
+do they fall back to the ids `droid exec -m x --list-tools` prints (stderr),
+which takes ten seconds or more. A run reads `catalog local`, the help plus
+the kept list: before its files are written when it has something to check
 (an effort, or a model that is not a shortcut), and otherwise after, for the
-model's default effort. An id those two do not list is put to droid before the
-script says "no such model". A run with no effort named passes droid the
+model's default effort. An id those two do not list is put to droid afresh
+before the script says "no such model". A named effort that cannot be checked
+(no model list, or a model listed without levels) stops the run with exit 2,
+because droid runs an effort a model does not take without a word;
+`DROID_REVIEW_UNCHECKED_EFFORT=1` lets it through. A run with no effort named passes droid the
 model's default as `-r`: left unsaid, droid uses the level in the user's own
 settings (`sessionDefaultSettings.reasoningEffort`) for every model. The run
 still records no effort.

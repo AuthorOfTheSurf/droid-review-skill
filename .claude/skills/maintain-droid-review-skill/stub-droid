@@ -20,6 +20,8 @@
 # STUB_DROID_TURNS=<n> makes the ok run take n turns (default 2).
 # STUB_DROID_FAST=<model id> ignores the delay for that model, so in a fan-out
 # it finishes while the others are still running.
+# STUB_DROID_NO_MODELS=1 answers the model list and the help with nothing, as a
+# droid that changed how it lists models would.
 # STUB_DROID_CALLS=<file> appends each call's arguments to it, one line a call,
 # and the contents of the --settings file it was given.
 set -euo pipefail
@@ -29,6 +31,7 @@ set -euo pipefail
 for a in "$@"; do
   case "$a" in
     --help|--list-tools|--version|stream-jsonrpc)
+      [ -z "${STUB_DROID_NO_MODELS:-}" ] || [ "$a" = --version ] || exit 0
       [ -n "${REAL_DROID:-}" ] && exec "$REAL_DROID" "$@"
       exit 1 ;;
   esac

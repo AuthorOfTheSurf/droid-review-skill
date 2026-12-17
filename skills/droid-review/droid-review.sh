@@ -145,27 +145,24 @@ is_effort() {
 
 # droid's model catalog: one "<id> <efforts> <default>" line per model, efforts
 # comma-separated, "-" for no reasoning setting and "?" when droid gives no
-# details (default "-" when unknown). The ids are the ones `droid exec` accepts,
-# which it lists when handed an unknown one. Efforts come from droid's own
+# details (default "-" when unknown). Ids and efforts come from droid's own
 # model list (droid.list_models over JSON-RPC, what its /model picker shows:
 # see registry.py), and for a model that leaves out, from `droid exec --help`,
 # which lags behind (new models missing, retired ones kept). Empty if every
-# format changed, in which case nothing is validated and droid gets the last
-# word.
+# format changed, in which case a run that names no effort goes ahead
+# unchecked, and one that names an effort stops (see the effort check).
 #
-# Asking droid which ids it accepts takes ten seconds or more (it goes to the
-# network), so only the listings (--efforts, --whats-new) do, and they ask for
-# the model list afresh. `catalog local` is what a run uses, to check a model
-# or an effort and to learn the model's default effort: the ids in the help
-# plus the model list, which is kept for an hour (two seconds when it has to
-# be asked for). That covers every id droid accepts.
+# `catalog` asks droid for the list afresh (two seconds): the listings
+# (--efforts, --whats-new) and the last word on "no such model". Only when
+# droid gives no list does it fall back to the ids `droid exec` prints when
+# handed an unknown one, which takes ten seconds or more. `catalog local` is
+# what a run uses, to check a model or an effort and to learn the model's
+# default effort: the ids in the help plus the model list as kept for an hour.
+# That covers every id droid accepts.
 catalog() {
-  local accepted=""
-  [ "${1:-}" = "local" ] || \
-    accepted="$(droid exec -m droid-review-no-such-model --list-tools 2>&1 >/dev/null || true)"
-  HELP="$(droid exec --help 2>/dev/null || true)" ACCEPTED="$accepted" LOCAL="${1:-}" HERE="$(dirname "$SELF")" \
+  HELP="$(droid exec --help 2>/dev/null || true)" LOCAL="${1:-}" HERE="$(dirname "$SELF")" \
   python3 -c '
-import os, re, sys
+import os, re, subprocess, sys
 section, ids, details = None, [], {}
 for line in os.environ["HELP"].splitlines():
     if line and not line[0].isspace():
@@ -185,8 +182,14 @@ sys.dont_write_bytecode = True   # no __pycache__ beside the installed skill
 sys.path.insert(0, os.environ["HERE"])
 import registry
 built = {m["id"]: registry.levels(m) for m in registry.models(fresh=not os.environ["LOCAL"])}
-accepted, listing = [], False
-for line in os.environ["ACCEPTED"].splitlines():
+accepted, listing, said = list(built) if not os.environ["LOCAL"] else [], False, ""
+if not os.environ["LOCAL"] and not built:
+    try:
+        said = subprocess.run(("droid", "exec", "-m", "droid-review-no-such-model", "--list-tools"),
+                              capture_output=True, text=True, timeout=120).stderr
+    except (OSError, subprocess.SubprocessError):
+        pass
+for line in said.splitlines():
     if re.match(r"Available (built-in|custom) models:$", line):
         listing = True
     elif listing and line.strip():
@@ -577,10 +580,19 @@ if [ -z "$MODELS" ]; then
   EFFORT="${EFFORT:-${WORD_EFFORT:-${SESSION_EFFORT:-${DROID_REVIEW_EFFORT:-}}}}"
 fi
 
+# droid runs an effort a model does not take without a word, at some other
+# level. So a named effort that cannot be checked (droid gave no levels for the
+# model, or no model list at all) stops the run rather than paying for one at a
+# level nobody asked for. DROID_REVIEW_UNCHECKED_EFFORT=1 lets it through.
+unchecked_effort() {
+  [ -z "${DROID_REVIEW_UNCHECKED_EFFORT:-}" ] || return 0
+  die "could not check that $MODEL takes reasoning effort '$EFFORT': $1. Not started, because droid runs an effort a model does not take without saying so. Drop the effort to run at the model's default, or set DROID_REVIEW_UNCHECKED_EFFORT=1 to run anyway; if this persists, droid changed how it lists models (the maintain skill has the checks)"
+}
 CHECK=""
 if [ -z "$MODELS" ] && { [ -n "$EFFORT" ] || ! is_shortcut_target "$MODEL"; }; then
   CHECK=1; known_model "$MODEL" || true
 fi
+[ -z "$CHECK" ] || [ -n "$CATALOG" ] || [ -z "$EFFORT" ] || unchecked_effort "droid gave no model list"
 if [ -n "$CHECK" ] && [ -n "$CATALOG" ]; then
   supported="$(catalog_entry "$MODEL")"
   [ -n "$supported" ] || \
@@ -588,7 +600,7 @@ if [ -n "$CHECK" ] && [ -n "$CATALOG" ]; then
   if [ -n "$EFFORT" ]; then
     case "$supported" in
       -) die "$MODEL has no reasoning effort setting; drop '$EFFORT'" ;;
-      \?) ;;
+      \?) unchecked_effort "droid lists the model without its levels" ;;
       *) case ",$supported," in
            *",$EFFORT,"*) ;;
            *) die "$MODEL takes reasoning effort $supported, not '$EFFORT'" ;;

@@ -131,6 +131,13 @@ check "catalog: models have a price"        grep -Eq '^glm-5.3-flash .* [0-9.]+x
 check "catalog: every built-in model has its levels" sh -c "grep -q '^glm-5.3-flash ' '$t/efforts' && ! grep -v '^custom:' '$t/efforts' | grep -q 'droid gives none'"
 check "neither started droid"              sh -c "! grep -q -- '-o stream-json ' '$t/calls'"
 
+# An effort that cannot be checked stops the run: droid would run it at some other level.
+mkdir -p "$t/nocache"
+DROID_REVIEW_CACHE_DIR="$t/nocache" STUB_DROID_NO_MODELS=1 run "$t/o2n" --base master "sol max"
+check "effort, no model list: exit 2, says why" sh -c "[ '$RC' = 2 ] && grep -q \"could not check that gpt-6.2-sol takes reasoning effort 'max'\" '$t/o2n.err'"
+DROID_REVIEW_CACHE_DIR="$t/nocache" STUB_DROID_NO_MODELS=1 run "$t/o2o" --base master sol
+check "no effort, no model list: runs"      [ "$RC" = 0 ]
+
 # Ordinary words of an ask are not looked up as models.
 : > "$t/calls"
 run "$t/o2g" --base master "auth changes"
