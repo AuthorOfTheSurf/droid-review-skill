@@ -92,3 +92,7 @@ grok-4.7 0.226.2
 grok-4.6 -
 grok-4.5 -
 minimax-m2.7 -
+gemini-helium 1.38.0
+mistral-5-flash 1.38.0
+mistral-5-nano 1.38.0
+glm-5.4 1.38.0
