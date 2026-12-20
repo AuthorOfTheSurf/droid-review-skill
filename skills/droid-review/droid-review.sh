@@ -107,8 +107,8 @@ ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || true
 # default (--efforts shows it), and a higher one is opt-in, named on the run
 # ("luna max"), because a max-effort review can take half an hour. The family
 # names (fable, opus, sonnet, astra, sol, grok, qwen, kimi, deepseek, argon, muse, nemotron, haiku, beam, mistral, ergo) point at the newest
-# model in the family as of droid 1.36.0 — move them when droid ships a newer one.
-SHORTCUTS="glm gemini luna auto fable opus sonnet astra sol grok qwen kimi deepseek argon muse nemotron haiku luna-fast beam carbon hydrogen gemini-flash mistral neon ergo"
+# model in the family as of droid 1.38.0 — move them when droid ships a newer one.
+SHORTCUTS="glm gemini luna auto fable opus sonnet astra sol grok qwen kimi deepseek argon muse nemotron haiku luna-fast beam carbon hydrogen gemini-flash mistral neon ergo helium"
 shortcut() {
   case "$1" in
     glm)    echo "glm-5.3-flash" ;;
@@ -136,6 +136,7 @@ shortcut() {
     mistral) echo "mistral-large-4" ;;
     neon)   echo "gemini-4-neon" ;;
     ergo)   echo "ergo-1.0" ;;
+    helium) echo "gemini-helium" ;;
     *) return 1 ;;
   esac
 }
